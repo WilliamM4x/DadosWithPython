@@ -79,13 +79,13 @@ def metrics(
     df_filtered = df_sales.copy()
 
     if status is not None:
-        df_filtered = filter_status(status, df_filtered)
+        df_filtered = filter_status(status, df_filtered, reference_df=df_sales)
     if months is not None:
         df_filtered = filter_months(months, df_filtered)
     if start_date is not None or end_date is not None:
         df_filtered = filter_date(start_date, end_date, df_filtered)
     if products is not None:
-        df_filtered = filter_products(products, df_filtered)
+        df_filtered = filter_products(products, df_filtered, reference_df=df_sales)
     if quantity is not None:
         df_filtered = filter_by_quantity(quantity, df_filtered)
     if price is not None:
@@ -93,13 +93,13 @@ def metrics(
     if receita is not None:
         df_filtered = filter_by_receita(receita, df_filtered)
     if category is not None:
-        df_filtered = filter_by_category(category, df_filtered)
+        df_filtered = filter_by_category(category, df_filtered, reference_df=df_sales)
     if location is not None:
-        df_filtered = filter_by_location(location, df_filtered)
+        df_filtered = filter_by_location(location, df_filtered, reference_df=df_sales)
     if canal is not None:
-        df_filtered = filter_by_canal(canal, df_filtered)
+        df_filtered = filter_by_canal(canal, df_filtered, reference_df=df_sales)
     if client is not None:
-        df_filtered = filter_by_client(client, df_filtered)
+        df_filtered = filter_by_client(client, df_filtered, reference_df=df_sales)
 
     # Taxas usam todos os pedidos do recorte (antes de restringir a concluídos)
     taxa_conversao = rate_convertion(df_filtered)
@@ -208,12 +208,54 @@ def top_cidades_por_receita(df_sales, n=5, category=None, start_date=None, end_d
     return top_cities
 
 
+def ranking_vendas(
+    df_sales,
+    dimensao='categoria',
+    n=5,
+    category=None,
+    location=None,
+    canal=None,
+    start_date=None,
+    end_date=None,
+):
+    """Retorna o ranking de receita e pedidos concluídos agrupado por uma dimensão."""
+    dimensoes_validas = {'categoria', 'cidade', 'canal', 'produto'}
+    dim = dimensao.strip().lower()
+    if dim not in dimensoes_validas:
+        raise ValueError(
+            f'Dimensão "{dimensao}" inválida. Opções: {sorted(dimensoes_validas)}'
+        )
+
+    df = df_sales.copy()
+    if category is not None:
+        df = filter_by_category(category, df, reference_df=df_sales)
+    if location is not None:
+        df = filter_by_location(location, df, reference_df=df_sales)
+    if canal is not None:
+        df = filter_by_canal(canal, df, reference_df=df_sales)
+    if start_date is not None or end_date is not None:
+        df = filter_date(start_date, end_date, df)
+
+    df = df[df['status'] == 'concluido']
+    ranking = (
+        df.groupby(dim, as_index=False)
+        .agg(
+            receita=('receita', 'sum'),
+            pedidos=('pedido_id', 'nunique'),
+            itens=('quantidade', 'sum'),
+        )
+        .sort_values('receita', ascending=False)
+        .head(n)
+    )
+    ranking['receita'] = ranking['receita'].round(2)
+    return ranking
+
+
 # =========================== Filtros ===========================
 
-def _filter_text_column(df_sales, column, values, label):
+def _filter_text_column(df_sales, column, values, label, reference_df=None):
     """Filtra uma coluna textual aceitando um único valor ou lista (case-insensitive)."""
-    if df_sales.empty:
-        return df_sales.copy()
+    ref = reference_df if reference_df is not None else df_sales
 
     if isinstance(values, (list, tuple, set)):
         targets = [str(v).strip().lower() for v in values]
@@ -223,19 +265,24 @@ def _filter_text_column(df_sales, column, values, label):
     if not targets:
         return df_sales.copy()
 
-    col_lower = df_sales[column].astype(str).str.lower()
-    available_set = set(col_lower.unique())
-    invalid = [v for v in targets if v not in available_set]
-    if invalid:
-        raise ValueError(
-            f'{label} {invalid} not found. Options: {list(df_sales[column].unique())}'
-        )
+    if not ref.empty:
+        ref_lower = ref[column].astype(str).str.lower()
+        available_set = set(ref_lower.unique())
+        invalid = [v for v in targets if v not in available_set]
+        if invalid:
+            raise ValueError(
+                f'{label} {invalid} not found. Options: {list(ref[column].unique())}'
+            )
 
+    if df_sales.empty:
+        return df_sales.copy()
+
+    col_lower = df_sales[column].astype(str).str.lower()
     return df_sales[col_lower.isin(targets)].copy()
 
 
-def filter_status(status, df_sales):
-    return _filter_text_column(df_sales, 'status', status, 'Status')
+def filter_status(status, df_sales, reference_df=None):
+    return _filter_text_column(df_sales, 'status', status, 'Status', reference_df=reference_df)
 
 
 def filter_months(months, df_sales):
@@ -254,8 +301,8 @@ def filter_date(start_date, end_date, df_sales):
     return df_sales[mask].copy()
 
 
-def filter_products(product, df_sales):
-    return _filter_text_column(df_sales, 'produto', product, 'Product')
+def filter_products(product, df_sales, reference_df=None):
+    return _filter_text_column(df_sales, 'produto', product, 'Product', reference_df=reference_df)
 
 
 def filter_by_quantity(quantity, df_sales, operator=None):
@@ -288,20 +335,21 @@ def filter_by_receita(receita, df_sales, operator=None):
     raise ValueError(f'Operator "{operator}" not found. Options: ("maior", "menor", "igual", None)')
 
 
-def filter_by_category(category, df_sales):
-    return _filter_text_column(df_sales, 'categoria', category, 'Category')
+def filter_by_category(category, df_sales, reference_df=None):
+    return _filter_text_column(df_sales, 'categoria', category, 'Category', reference_df=reference_df)
 
 
-def filter_by_location(location, df_sales):
-    return _filter_text_column(df_sales, 'cidade', location, 'City')
+def filter_by_location(location, df_sales, reference_df=None):
+    return _filter_text_column(df_sales, 'cidade', location, 'City', reference_df=reference_df)
 
 
-def filter_by_canal(canal, df_sales):
-    return _filter_text_column(df_sales, 'canal', canal, 'Canal')
+def filter_by_canal(canal, df_sales, reference_df=None):
+    return _filter_text_column(df_sales, 'canal', canal, 'Canal', reference_df=reference_df)
 
 
-def filter_by_client(num_client, df_sales):
-    available = df_sales['cliente_id'].unique()
+def filter_by_client(num_client, df_sales, reference_df=None):
+    ref = reference_df if reference_df is not None else df_sales
+    available = ref['cliente_id'].unique()
     client_str = str(num_client).strip().upper()
     if not client_str.startswith('CLI-'):
         client_str = f'CLI-{int(client_str):03d}'

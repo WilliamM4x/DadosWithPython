@@ -11,5 +11,8 @@ PROCESSED_DIR = ROOT_DIR / 'data' / 'processed'
 PROCESSED_DATA = PROCESSED_DIR / 'sales_clean.csv'
 
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY")
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "openrouter/free")
+DEFAULT_MODEL = os.getenv("DEFAULT_MODEL") or os.getenv("OPENROUTER_MODEL") or "openrouter/free"
+ALTERNATIVE_MODEL = os.getenv("ALTERNATIVE_MODEL")
+
+
 

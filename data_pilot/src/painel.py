@@ -3,9 +3,11 @@ import plotly.express as px
 
 try:
     from src import data_traker as dt
+    from src.chat import ask_openrouter
     from src.configs import PROCESSED_DATA, RAW_DATA
 except ModuleNotFoundError:
     import data_traker as dt
+    from chat import ask_openrouter
     from configs import PROCESSED_DATA, RAW_DATA
 
 
@@ -32,6 +34,7 @@ def render_painel(dados):
     st.title("📊 Data Pilot — Painel de Vendas")
 
     with st.sidebar:
+        st.divider()
         st.subheader(":material/tune: Controle")
         st.caption("Filtre a visualização")
 
@@ -55,6 +58,20 @@ def render_painel(dados):
             "Período (Mês)",
             options=meses,
             value=(meses[0], meses[-1]),
+        )
+
+        cidade = st.multiselect(
+            "Cidade",
+            sorted(dados["cidade"].unique()),
+            key="cidade",
+            width="stretch",
+        )
+
+        canal = st.multiselect(
+            "Canal",
+            sorted(dados["canal"].unique()),
+            key="canal",
+            width="stretch",
         )
 
         st.divider()
@@ -87,11 +104,17 @@ def render_painel(dados):
     # Aplica os filtros em cascata usando as funções do data_traker
     df_filtrado = dados.copy()
 
+    if canal:
+        df_filtrado = dt.filter_by_canal(canal, df_filtrado, reference_df=dados)
+
+    if cidade:
+        df_filtrado = dt.filter_by_location(cidade, df_filtrado, reference_df=dados)
+
     if categories:
-        df_filtrado = dt.filter_by_category(categories, df_filtrado)
+        df_filtrado = dt.filter_by_category(categories, df_filtrado, reference_df=dados)
 
     if status:
-        df_filtrado = dt.filter_status(status, df_filtrado)
+        df_filtrado = dt.filter_status(status, df_filtrado, reference_df=dados)
 
     meses_selecionados = [m for m in meses if mes_inicio <= m <= mes_fim]
     df_filtrado = dt.filter_months(meses_selecionados, df_filtrado)
@@ -162,6 +185,50 @@ def render_painel(dados):
             st.plotly_chart(fig_cidades, width="stretch")
 
 
+def data_chat(dados):
+    st.markdown(
+        """
+        <style>
+        [data-testid="stChatMessage"] p {font-size: 1.05rem; line-height: 1.6;}
+        [data-testid="stChatInput"] textarea {font-size: 1.05rem;}
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+    st.title("💬 Data Pilot — Conversa com os Dados", anchor=False)
+    st.caption(
+        "Pergunte em português sobre receita, pedidos, ticket médio, cidades, categorias ou períodos. "
+        "O modelo escolhe a função Python certa para calcular os números."
+    )
+
+    messages = st.session_state.setdefault("data_chat_messages", [])
+
+    for message in messages:
+        with st.chat_message(message["role"], avatar=message.get("avatar")):
+            st.markdown(message["content"])
+
+    if question := st.chat_input(
+        "Ex.: Qual foi a receita de Eletrônicos em São Paulo no 1º trimestre?",
+        submit_mode="disable",
+    ):
+        with st.chat_message("user"):
+            st.markdown(question)
+
+        with st.chat_message("assistant", avatar=":material/smart_toy:"):
+            with st.spinner("Consultando..."):
+                resposta, _ = ask_openrouter(question, dados, history=messages)
+            st.markdown(resposta)
+
+        messages.append({"role": "user", "content": question})
+        messages.append(
+            {
+                "role": "assistant",
+                "content": resposta,
+                "avatar": ":material/smart_toy:",
+            }
+        )
+
+
 def main():
     st.set_page_config(
         page_title="Data Pilot",
@@ -169,8 +236,16 @@ def main():
         layout="wide",
     )
     dados = load()
-    render_painel(dados)
+
+    with st.sidebar:
+        pagina = st.radio("Navegação", ["📊 Painel", "💬 Chat com os Dados"])
+
+    if pagina == "📊 Painel":
+        render_painel(dados)
+    else:
+        data_chat(dados)
 
 
 if __name__ == "__main__":
     main()
+
